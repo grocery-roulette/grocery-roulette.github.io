@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grocery Roulette</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:#fff;color:#111;font-family:Inter,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:max(3vmin,16px);text-align:center}
+#lines{display:grid;gap:.6vh;justify-items:center}
+.l{font-weight:900;font-size:min(13vh,10vw);line-height:1.04;letter-spacing:-.035em;white-space:nowrap;visibility:hidden}
+.l.on{visibility:visible}
+.l.spin{color:#a3a8a5}
+#budget{color:#16a34a}
+#budget.spin{color:#a3a8a5}
+#each{font-weight:700;font-size:min(4.4vh,3.6vw);color:#5f6663;visibility:hidden;margin-top:-.2vh}
+#each.on{visibility:visible}
+button{font:inherit;cursor:pointer;border:0}
+#go{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#111;color:#fff;font-weight:900;font-size:min(7vh,6vw);padding:.45em 1.8em;border-radius:999px;min-height:44px}
+#tools{position:fixed;right:max(1.6vmin,10px);bottom:max(1.6vmin,10px);display:flex;gap:8px;opacity:.5}
+#tools button{font:700 14px/1 Inter,-apple-system,Arial,sans-serif;min-height:44px;padding:0 14px;border-radius:10px;background:#f1f2f1;color:#333}
+#go:focus-visible,#tools button:focus-visible{outline:3px solid #111;outline-offset:3px}
+body.spinning #tools{visibility:hidden}
+#pick{position:fixed;top:max(2.4vmin,12px);left:0;right:0;display:grid;gap:8px;padding:0 12px}
+.prow{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
+.who{font:700 15px/1 Inter,-apple-system,Arial,sans-serif;color:#8a908d;margin-right:4px}
+#pick button{font:700 16px/1 Inter,-apple-system,Arial,sans-serif;min-height:44px;padding:0 18px;border-radius:999px;background:#f1f2f1;color:#555}
+#pick button[aria-pressed="true"]{background:#111;color:#fff}
+#pick button:focus-visible{outline:3px solid #111;outline-offset:3px}
+body.spinning #pick,body.done #pick{display:none}
+#hint{position:fixed;left:0;right:0;text-align:center;bottom:max(3vmin,18px);font:700 min(2.6vh,18px)/1 Inter,-apple-system,Arial,sans-serif;color:#b9bebb;letter-spacing:.02em;visibility:hidden}
+#hint.on{visibility:visible}
+[hidden]{display:none!important}
+</style></head>
+<body>
+<main>
+<div id="lines">
+  <div class="l" id="store">?</div>
+  <div class="l" id="people">?</div>
+  <div class="l" id="meals">?</div>
+  <div class="l" id="rule">?</div>
+  <div class="l" id="budget">?</div>
+  <div id="each"></div>
+</div>
+</main>
+<nav id="pick" hidden aria-label="Video"></nav>
+<button id="go">Spin</button>
+<div id="hint">Tap the screen to stop</div>
+<nav id="tools"><button id="fs">Full screen</button><button id="again" hidden>Reset</button></nav>
+<script>
+{
+// Filming: a fixed set of conditions for every video, so each take is a different video. #j = row J only,
+// #a = row A only, no hash = both rows. #r = truly random (crypto.getRandomValues).
+// Each line keeps spinning until the screen is tapped, then slows down and lands on that video's value.
+const rnd = n => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
+const STORES = ["WALMART","ALDI","TARGET","KROGER","COSTCO","WHOLE FOODS"];
+const PEOPLE = [2,3,4,5];
+const RULES  = ["No chicken","No beef","Vegetarian","No dairy","No fish","No rule"];
+// Weekly budget for ALL 3 meals ≈ $55 / $70 / $85 per person.
+const BUDGET = {2:[110,140,170],3:[165,210,255],4:[220,280,340],5:[275,350,425]};
+const $ = id => document.getElementById(id);
+// Each line gets its own size: as big as the screen allows for its longest possible text, so it never jumps while spinning.
+const OPTIONS = {store: STORES, people: PEOPLE.map(p => p + " people"), meals: ["Breakfast","Lunch","Dinner","All 3 meals"],
+                 rule: RULES, budget: Object.values(BUDGET).flat().map(b => "$" + b)};
+function fit(){
+  const base = Math.min(innerHeight * 0.14, innerWidth * 0.2), maxW = innerWidth * 0.9 - 32;
+  const m = document.createElement("span");
+  m.style.cssText = "position:absolute;left:-9999px;white-space:nowrap;font-weight:900;letter-spacing:-.035em;font-size:100px";
+  document.body.append(m);
+  for (const [id, opts] of Object.entries(OPTIONS)){
+    const em = Math.max(...opts.map(o => { m.textContent = o; return m.getBoundingClientRect().width / 100; }));
+    const size = Math.min(base * (id === "budget" ? 1.2 : 1), maxW / em);
+    $(id).style.fontSize = size + "px";
+    if (id === "budget") $("each").style.fontSize = Math.round(size * 0.27) + "px";
+  }
+  m.remove();
+}
+fit(); addEventListener("resize", fit); if (document.fonts) document.fonts.ready.then(fit);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let ppl = 0;
+
+const TOTALS = p => Array.from({length: 13}, (_, i) => (35 + i * 5) * p);
+function show(id, text, done){
+  const el = $(id);
+  el.classList.add("on"); el.classList.toggle("spin", !done);
+  el.textContent = id === "budget" ? "$" + text : text;
+  if (id === "people" && done) ppl = parseInt(text, 10) || 0;
+  if (id === "budget" && done && ppl){ $("each").textContent = `$${Math.round(text / ppl)} per person`; $("each").classList.add("on"); }
+}
+// Tap anywhere (not on a button) or press Space to stop the spinning line.
+let stopReq = null;
+document.addEventListener("pointerdown", e => { if (stopReq && !e.target.closest("button")) stopReq(); });
+document.addEventListener("keydown", e => { if (stopReq && (e.code === "Space" || e.key === "Enter")){ e.preventDefault(); stopReq(); } });
+async function spin(id, options, final, hint){
+  const n = options.length, t0 = performance.now();
+  let i = rnd(n), stop = false;
+  stopReq = () => { stop = true; };
+  $("hint").classList.toggle("on", hint);
+  while (!(stop && performance.now() - t0 > 700)){ show(id, options[i++ % n]); await sleep(80); }
+  stopReq = null; $("hint").classList.remove("on");
+  for (const d of [120, 170, 240, 320]){ let o = options[i++ % n]; if (String(o) === String(final)) o = options[i++ % n]; show(id, o); await sleep(d); }
+  show(id, final, true); await sleep(500);
+}
+// Filming sets: [video, store, people, rule, weekly budget]. Per person: $70, $55, $85, $70, then two extras ($55, $85).
+const SETS = {
+  j: [["J5","KROGER",4,"No beef",280], ["J6","WHOLE FOODS",2,"Vegetarian",110], ["J7","WALMART",5,"No chicken",425],
+      ["J8","TARGET",3,"No rule",210], ["Extra 1","ALDI",3,"No dairy",165], ["Extra 2","COSTCO",4,"No fish",340]],
+  a: [["A5","WHOLE FOODS",3,"No chicken",210], ["A6","WALMART",4,"No dairy",220], ["A7","ALDI",2,"No fish",170],
+      ["A8","KROGER",5,"Vegetarian",350], ["Extra 1","TARGET",2,"No rule",110], ["Extra 2","COSTCO",3,"No beef",255]]
+};
+const NAMES = {j: "J", a: "A"};
+const KEY = (location.hash.slice(1) || "").toLowerCase().charAt(0);
+addEventListener("hashchange", () => location.reload());
+const ROWS = KEY === "r" ? [] : SETS[KEY] ? [KEY] : ["j", "a"];
+let cur = ROWS.length ? {k: ROWS[0], i: 0} : null;
+const SET = () => cur && SETS[cur.k];
+function drawPick(){
+  const nav = $("pick");
+  if (!cur){ nav.hidden = true; return; }
+  nav.hidden = false;
+  nav.innerHTML = ROWS.map(k => `<div class="prow">${ROWS.length > 1 ? `<span class="who">${NAMES[k]}</span>` : ""}` +
+    SETS[k].map((v, i) => `<button type="button" aria-pressed="${k === cur.k && i === cur.i}" data-k="${k}" data-i="${i}">${v[0]}</button>`).join("") + "</div>").join("");
+}
+$("pick").onclick = e => { const b = e.target.closest("button"); if (b){ cur = {k: b.dataset.k, i: +b.dataset.i}; drawPick(); } };
+drawPick();
+if (cur) $("again").textContent = "Next video";
+
+$("go").onclick = async () => {
+  $("go").hidden = true;
+  document.body.classList.add("spinning");
+  let store, people, rule, budget;
+  if (cur) [, store, people, rule, budget] = SET()[cur.i];
+  else { store = STORES[rnd(STORES.length)]; people = PEOPLE[rnd(PEOPLE.length)]; rule = RULES[rnd(RULES.length)]; budget = BUDGET[people][rnd(3)]; }
+  await sleep(300);
+  await spin("store", STORES, store, true);
+  await spin("people", PEOPLE.map(p => p + " people"), people + " people", false);
+  await spin("meals", ["Breakfast","Lunch","Dinner","All 3 meals"], "All 3 meals", false);
+  await spin("rule", RULES, rule, false);
+  await spin("budget", TOTALS(people), budget, false);
+  document.body.classList.remove("spinning");
+  document.body.classList.add("done");
+  $("again").hidden = false;
+};
+$("again").onclick = () => {
+  if (!cur) return location.reload();
+  ["store","people","meals","rule","budget"].forEach(id => { $(id).className = "l"; $(id).textContent = "?"; });
+  $("each").classList.remove("on"); $("each").textContent = ""; ppl = 0;
+  cur.i = Math.min(cur.i + 1, SET().length - 1); drawPick();
+  document.body.classList.remove("done");
+  $("again").hidden = true; $("go").hidden = false;
+};
+$("fs").onclick = () => { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen; try { const p = f && f.call(d); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
+
+// Preview: ?show=ALDI|4|No beef|280 draws a finished board; ?auto=1 starts the spin at once.
+const q = new URLSearchParams(location.search);
+if (q.has("show")){
+  const [st, pe, ru, bu] = q.get("show").split("|");
+  [["store", st], ["people", pe && pe + " people"], ["meals", pe && "All 3 meals"], ["rule", ru], ["budget", bu]].forEach(([id, v]) => v && show(id, v, true));
+  $("go").hidden = true; document.body.classList.add("done");
+}
+if (q.has("auto")) $("go").click();
+}
+</script>
+</body></html>
